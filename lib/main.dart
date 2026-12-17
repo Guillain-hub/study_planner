@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   runApp(const MyApp());
@@ -16,6 +16,41 @@ class MyApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
       ),
       home: const MyHomePage(title: 'My Study Planner'),
+    );
+  }
+}
+
+class SummaryCard extends StatelessWidget {
+  const SummaryCard({
+    super.key,
+    required this.label,
+    required this.value,
+  });
+
+  final String label;
+  final int value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '$value',
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -55,6 +90,24 @@ class _MyHomePageState extends State<MyHomePage> {
     });
   }
 
+  // LOGICS; CALCULATE TOTAL PLANNNED Hours
+  int get _totalHours {
+    return _goals.fold<int>(
+      0,
+      (sum, goal) => sum + (goal['hours'] as int),
+    );
+  }
+
+  //LOGIC: count completed goals
+  int get _completedGoals {
+    return _goals.where((goal) => goal['done'] as bool).length;
+  }
+
+  // LOGIC: count remaining goals
+  int get _remainingGoals {
+    return _goals.length - _completedGoals;
+  }
+
   @override
   Widget build(BuildContext context) {
     // STATIC: App bar
@@ -75,41 +128,75 @@ class _MyHomePageState extends State<MyHomePage> {
               style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
             ),
           ),
-          Expanded(
-            child: ListView.builder(
-              itemCount: _goals.length,
-              itemBuilder: (context, index) {
-                final goal = _goals[index];
-                final isDone = goal['done'] as bool;
-                return Card(
-                  margin: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 4,
+          // LOGIC: Summary values update whenever the goal list changes
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: SummaryCard(
+                    label: 'Total hours',
+                    value: _totalHours,
                   ),
-                  child: ListTile(
-                    leading: Checkbox(
-                      value: isDone,
-                      onChanged: (_) => _toggleGoalCompletion(index),
-                    ),
-                    title: Text(
-                      goal['subject'] as String,
-                      style: TextStyle(
-                        decoration: isDone
-                            ? TextDecoration.lineThrough
-                            : TextDecoration.none,
-                      ),
-                    ),
-                    subtitle: Text('${goal['hours']} hours'),
-                    onTap: () => _toggleGoalCompletion(index),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.delete),
-                      tooltip: 'Delete goal',
-                      onPressed: () => _deleteGoal(index),
-                    ),
+                ),
+                Expanded(
+                  child: SummaryCard(
+                    label: 'Completed',
+                    value: _completedGoals,
                   ),
-                );
-              },
+                ),
+                Expanded(
+                  child: SummaryCard(
+                    label: 'Remaining',
+                    value: _remainingGoals,
+                  ),
+                ),
+              ],
             ),
+          ),
+          Expanded(
+            child: _goals.isEmpty
+                ? const Center(
+                    child: Text(
+                      'No study goals yet. Tap + to add one!',
+                      textAlign: TextAlign.center,
+                    ),
+                  )
+                : ListView.builder(
+                    itemCount: _goals.length,
+                    itemBuilder: (context, index) {
+                      final goal = _goals[index];
+                      final isDone = goal['done'] as bool;
+                      return Card(
+                        margin: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 4,
+                        ),
+                        child: ListTile(
+                          leading: Checkbox(
+                            value: isDone,
+                            onChanged: (_) =>
+                                _toggleGoalCompletion(index),
+                          ),
+                          title: Text(
+                            goal['subject'] as String,
+                            style: TextStyle(
+                              decoration: isDone
+                                  ? TextDecoration.lineThrough
+                                  : TextDecoration.none,
+                            ),
+                          ),
+                          subtitle: Text('${goal['hours']} hours'),
+                          onTap: () => _toggleGoalCompletion(index),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.delete),
+                            tooltip: 'Delete goal',
+                            onPressed: () => _deleteGoal(index),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
           ),
         ],
       ),
