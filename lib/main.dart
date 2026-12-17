@@ -20,10 +20,40 @@ class MyApp extends StatelessWidget {
   }
 }
 
-class MyHomePage extends StatelessWidget {
+class MyHomePage extends StatefulWidget {
   const MyHomePage({super.key, required this.title});
 
   final String title;
+
+  @override
+  State<MyHomePage> createState() => _MyHomePageState();
+}
+
+class _MyHomePageState extends State<MyHomePage> {
+  // LOGIC: Study goals stored in memory
+  final List<Map<String, dynamic>> _goals = [
+    {'subject': 'Mobile application development', 'hours': 2, 'done': false},
+    {'subject': 'Dart programming language', 'hours': 3, 'done': false},
+    {'subject': 'OOP', 'hours': 1, 'done': false},
+  ];
+
+  void _addSampleGoal() {
+    setState(() {
+      _goals.add({'subject': 'New Study Goal', 'hours': 1, 'done': false});
+    });
+  }
+
+  void _toggleGoalCompletion(int index) {
+    setState(() {
+      _goals[index]['done'] = !(_goals[index]['done']);
+    });
+  }
+
+  void _deleteGoal(int index) {
+    setState(() {
+      _goals.removeAt(index);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -31,7 +61,7 @@ class MyHomePage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        title: Text(title),
+        title: Text(widget.title),
       ),
 
       // STATIC: Goal cards
@@ -45,25 +75,40 @@ class MyHomePage extends StatelessWidget {
               style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
             ),
           ),
-          Card(
-            margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            child: ListTile(
-              title: const Text('Mobile applocation development'),
-              subtitle: const Text('2 hours'),
-            ),
-          ),
-          Card(
-            margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            child: ListTile(
-              title: const Text('Dart programming language'),
-              subtitle: const Text('3 hours'),
-            ),
-          ),
-          Card(
-            margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            child: ListTile(
-              title: const Text('OOP'),
-              subtitle: const Text('1 hour'),
+          Expanded(
+            child: ListView.builder(
+              itemCount: _goals.length,
+              itemBuilder: (context, index) {
+                final goal = _goals[index];
+                final isDone = goal['done'] as bool;
+                return Card(
+                  margin: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 4,
+                  ),
+                  child: ListTile(
+                    leading: Checkbox(
+                      value: isDone,
+                      onChanged: (_) => _toggleGoalCompletion(index),
+                    ),
+                    title: Text(
+                      goal['subject'] as String,
+                      style: TextStyle(
+                        decoration: isDone
+                            ? TextDecoration.lineThrough
+                            : TextDecoration.none,
+                      ),
+                    ),
+                    subtitle: Text('${goal['hours']} hours'),
+                    onTap: () => _toggleGoalCompletion(index),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.delete),
+                      tooltip: 'Delete goal',
+                      onPressed: () => _deleteGoal(index),
+                    ),
+                  ),
+                );
+              },
             ),
           ),
         ],
@@ -71,7 +116,7 @@ class MyHomePage extends StatelessWidget {
 
       // STATIC: Floating action button
       floatingActionButton: FloatingActionButton(
-        onPressed: null,
+        onPressed: _addSampleGoal,
         tooltip: 'Add goal',
         child: const Icon(Icons.add),
       ),
