@@ -11,8 +11,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:study_planner/main.dart';
 
 void main() {
-  testWidgets('Phase 3 statistics update with goals',
-      (WidgetTester tester) async {
+  // PHASE 4: Checks validation, returned goal data, and updated statistics.
+  testWidgets('Adding a valid goal updates the summary', (
+    WidgetTester tester,
+  ) async {
     await tester.pumpWidget(const MyApp());
 
     expect(find.text('6'), findsOneWidget);
@@ -20,13 +22,24 @@ void main() {
     expect(find.text('3'), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
-    expect(find.text('7'), findsOneWidget);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Save Goal'));
+    await tester.pumpAndSettle();
+    expect(find.text('Please enter valid subject and hours.'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).at(0), 'Biology');
+    await tester.enterText(find.byType(TextField).at(1), '4');
+    await tester.tap(find.text('Save Goal'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('10'), findsOneWidget);
     expect(find.text('4'), findsOneWidget);
 
-    await tester.tap(find.text('New Study Goal'));
+    await tester.tap(find.text('Biology'));
     await tester.pump();
-    expect(find.text('1'), findsWidgets);
+
+    expect(find.text('1'), findsOneWidget);
     expect(find.text('3'), findsOneWidget);
   });
 }
