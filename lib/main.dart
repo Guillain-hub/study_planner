@@ -1,13 +1,33 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
+import 'package:sqflite/sqflite.dart' show databaseFactory;
+import 'package:sqflite_common_ffi_web/sqflite_ffi_web.dart'
+    show databaseFactoryFfiWeb;
+
+import 'database_helper.dart';
 
 // Entry point: Flutter starts the application with MyApp.
-void main() {
-  runApp(const MyApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  if (kIsWeb) {
+    databaseFactory = databaseFactoryFfiWeb;
+  }
+
+  String? databaseStartupError;
+  try {
+    await DatabaseHelper.instance.database;
+  } catch (error) {
+    databaseStartupError = error.toString();
+  }
+
+  runApp(MyApp(databaseStartupError: databaseStartupError));
 }
 
 // STATIC: Root widget that defines the app title and visual theme.
 class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+  const MyApp({super.key, this.databaseStartupError});
+
+  final String? databaseStartupError;
 
   @override
   Widget build(BuildContext context) {
@@ -16,7 +36,10 @@ class MyApp extends StatelessWidget {
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
       ),
-      home: const MyHomePage(title: 'My Study Planner'),
+      home: MyHomePage(
+        title: 'My Study Planner',
+        databaseStartupError: databaseStartupError,
+      ),
     );
   }
 }
@@ -128,52 +151,156 @@ class _AddGoalScreenState extends State<AddGoalScreen> {
 
 // STATIC: State holder for the main screen.
 class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
+  const MyHomePage({super.key, required this.title, this.databaseStartupError});
 
   final String title;
+  final String? databaseStartupError;
 
   @override
   State<MyHomePage> createState() => _MyHomePageState();
 }
 
 class _MyHomePageState extends State<MyHomePage> {
-  // LOGIC: Each goal is stored as a Map until database persistence is added.
-  final List<Map<String, dynamic>> _goals = [
-    {'subject': 'Mobile application development', 'hours': 2, 'done': false},
-    {'subject': 'Dart programming language', 'hours': 3, 'done': false},
-    {'subject': 'OOP', 'hours': 1, 'done': false},
-  ];
+  // LOGIC: Goal maps include the database id and a boolean completion state.
+  final List<Map<String, dynamic>> _goals = [];
+  bool _isLoading = true;
+  String? _loadError;
 
-  // LOGIC: Opens the form and adds its returned goal to the in-memory list.
+  @override
+  void initState() {
+    super.initState();
+    if (widget.databaseStartupError == null) {
+      _loadGoals();
+    } else {
+      _loadError = widget.databaseStartupError;
+      _isLoading = false;
+    }
+  }
+
+  // LOGIC: Read stored rows and convert SQLite's integer done flag to a bool.
+  Future<void> _loadGoals() async {
+    try {
+      final savedGoals = await DatabaseHelper.instance.getGoals();
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _goals
+          ..clear()
+          ..addAll(
+            savedGoals.map(
+              (goal) => {
+                'id': goal['id'] as int,
+                'subject': goal['subject'] as String,
+                'hours': goal['hours'] as int,
+                'done': goal['done'] == 1,
+              },
+            ),
+          );
+        _isLoading = false;
+      });
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _loadError = error.toString();
+        _isLoading = false;
+      });
+    }
+  }
+
+  void _showDatabaseError(String action, Object error) {
+    if (!mounted) {
+      return;
+    }
+
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('Could not $action: $error')));
+  }
+
+  // LOGIC: Save the form result first, then show its generated id in the list.
   Future<void> _openAddGoalScreen() async {
     final result = await Navigator.push<Map<String, dynamic>>(
       context,
       MaterialPageRoute(builder: (context) => const AddGoalScreen()),
     );
-    if (result == null) {
+    if (result == null || !mounted) {
       return;
     }
-    setState(() {
-      _goals.add({
-        'subject': result['subject'] as String,
-        'hours': result['hours'] as int,
-        'done': false,
+
+    final goalValues = <String, Object?>{
+      'subject': result['subject'] as String,
+      'hours': result['hours'] as int,
+      'done': 0,
+    };
+
+    try {
+      final id = await DatabaseHelper.instance.insertGoal(goalValues);
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _goals.add({
+          'id': id,
+          'subject': goalValues['subject'],
+          'hours': goalValues['hours'],
+          'done': false,
+        });
       });
-    });
+    } catch (error) {
+      _showDatabaseError('save the goal', error);
+    }
   }
 
-  // LOGIC: Switches the selected goal between completed and not completed.
-  void _toggleGoalCompletion(int index) {
-    setState(() {
-      _goals[index]['done'] = !(_goals[index]['done']);
-    });
+  // LOGIC: Persist the changed completion flag before updating the display.
+  Future<void> _toggleGoalCompletion(int index) async {
+    final goal = _goals[index];
+    final id = goal['id'] as int;
+    final isDone = goal['done'] as bool;
+
+    try {
+      final updatedRows = await DatabaseHelper.instance.updateGoal(id, {
+        'done': isDone ? 0 : 1,
+      });
+      if (updatedRows != 1) {
+        throw StateError('Saved goal $id was not found for updating.');
+      }
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        goal['done'] = !isDone;
+      });
+    } catch (error) {
+      _showDatabaseError('update the goal', error);
+    }
   }
 
-  // LOGIC: Removes the goal at the selected list index.
-  void _deleteGoal(int index) {
-    setState(() {
-      _goals.removeAt(index);
-    });
+  // LOGIC: Delete the stored row before removing the goal from the display.
+  Future<void> _deleteGoal(int index) async {
+    final goal = _goals[index];
+    final id = goal['id'] as int;
+
+    try {
+      final deletedRows = await DatabaseHelper.instance.deleteGoal(id);
+      if (deletedRows != 1) {
+        throw StateError('Saved goal $id was not found for deleting.');
+      }
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _goals.removeWhere((item) => item['id'] == id);
+      });
+    } catch (error) {
+      _showDatabaseError('delete the goal', error);
+    }
   }
 
   // LOGIC: Adds every goal's planned hours to calculate the total.
@@ -200,97 +327,107 @@ class _MyHomePageState extends State<MyHomePage> {
         title: Text(widget.title),
       ),
 
-      // STATIC: Goal cards
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // STATIC: Screen heading.
-          const Padding(
-            padding: EdgeInsets.all(16),
-            child: Text(
-              'My Study Goals',
-              style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-            ),
-          ),
-          // LOGIC: Summary values are recalculated whenever setState rebuilds the page.
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Row(
+      // STATIC: Show loading or database errors instead of incomplete goal data.
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : _loadError != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text('Could not load saved goals: $_loadError'),
+              ),
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: SummaryCard(label: 'Total hours', value: _totalHours),
-                ),
-                Expanded(
-                  child: SummaryCard(
-                    label: 'Completed',
-                    value: _completedGoals,
+                // STATIC: Screen heading.
+                const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text(
+                    'My Study Goals',
+                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
                   ),
                 ),
-                Expanded(
-                  child: SummaryCard(
-                    label: 'Remaining',
-                    value: _remainingGoals,
+                // LOGIC: Summary values recalculate whenever the goal data changes.
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: SummaryCard(
+                          label: 'Total hours',
+                          value: _totalHours,
+                        ),
+                      ),
+                      Expanded(
+                        child: SummaryCard(
+                          label: 'Completed',
+                          value: _completedGoals,
+                        ),
+                      ),
+                      Expanded(
+                        child: SummaryCard(
+                          label: 'Remaining',
+                          value: _remainingGoals,
+                        ),
+                      ),
+                    ],
                   ),
+                ),
+                // LOGIC: Show an empty message or build a card for every saved goal.
+                Expanded(
+                  child: _goals.isEmpty
+                      ? const Center(
+                          child: Text(
+                            'No study goals yet. Tap + to add one!',
+                            textAlign: TextAlign.center,
+                          ),
+                        )
+                      : ListView.builder(
+                          itemCount: _goals.length,
+                          itemBuilder: (context, index) {
+                            final goal = _goals[index];
+                            final isDone = goal['done'] as bool;
+                            return Card(
+                              margin: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 4,
+                              ),
+                              child: ListTile(
+                                leading: Checkbox(
+                                  value: isDone,
+                                  onChanged: (_) =>
+                                      _toggleGoalCompletion(index),
+                                ),
+                                title: Text(
+                                  goal['subject'] as String,
+                                  style: TextStyle(
+                                    decoration: isDone
+                                        ? TextDecoration.lineThrough
+                                        : TextDecoration.none,
+                                  ),
+                                ),
+                                subtitle: Text('${goal['hours']} hours'),
+                                onTap: () => _toggleGoalCompletion(index),
+                                trailing: IconButton(
+                                  icon: const Icon(Icons.delete),
+                                  tooltip: 'Delete goal',
+                                  onPressed: () => _deleteGoal(index),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
                 ),
               ],
             ),
-          ),
-          // LOGIC: Shows an empty message or builds one card per goal.
-          Expanded(
-            child: _goals.isEmpty
-                ? const Center(
-                    child: Text(
-                      'No study goals yet. Tap + to add one!',
-                      textAlign: TextAlign.center,
-                    ),
-                  )
-                // LOGIC: ListView.builder creates cards only for visible list items.
-                : ListView.builder(
-                    itemCount: _goals.length,
-                    itemBuilder: (context, index) {
-                      final goal = _goals[index];
-                      final isDone = goal['done'] as bool;
-                      return Card(
-                        margin: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 4,
-                        ),
-                        child: ListTile(
-                          leading: Checkbox(
-                            value: isDone,
-                            onChanged: (_) => _toggleGoalCompletion(index),
-                          ),
-                          // LOGIC: A completed subject is shown with a line through it.
-                          title: Text(
-                            goal['subject'] as String,
-                            style: TextStyle(
-                              decoration: isDone
-                                  ? TextDecoration.lineThrough
-                                  : TextDecoration.none,
-                            ),
-                          ),
-                          subtitle: Text('${goal['hours']} hours'),
-                          // LOGIC: Tapping the card also changes the completion state.
-                          onTap: () => _toggleGoalCompletion(index),
-                          trailing: IconButton(
-                            icon: const Icon(Icons.delete),
-                            tooltip: 'Delete goal',
-                            onPressed: () => _deleteGoal(index),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-          ),
-        ],
-      ),
-
-      // STATIC: Button for opening the Phase 4 add-goal screen.
-      floatingActionButton: FloatingActionButton(
-        onPressed: _openAddGoalScreen,
-        tooltip: 'Add goal',
-        child: const Icon(Icons.add),
-      ),
+      floatingActionButton: _isLoading || _loadError != null
+          ? null
+          : FloatingActionButton(
+              onPressed: _openAddGoalScreen,
+              tooltip: 'Add goal',
+              child: const Icon(Icons.add),
+            ),
     );
   }
 }
